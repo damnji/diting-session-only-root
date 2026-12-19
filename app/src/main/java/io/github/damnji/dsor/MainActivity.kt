@@ -135,7 +135,7 @@ private const val PREFLIGHT_SCRIPT =
         "if [ -e /dev/uhid ]; then echo 'uhid=yes'; else echo 'uhid=no'; fi"
 
 private const val ORIGINAL_REPO = "https://github.com/KrisTHL181/diting-temp-root"
-private const val PROJECT_REPO = "https://github.com/damnji/dsor"
+private const val PROJECT_REPO = "https://github.com/damnji/diting-session-only-root"
 
 data class RootManager(val pkg: String, val label: String)
 
@@ -1229,7 +1229,7 @@ private fun AboutPage() {
             )
             LinkCard(
                 title = "UI 制作者 GitHub：damnji",
-                subtitle = "本项目项目链接 · github.com/damnji/dsor",
+                subtitle = "本项目项目链接 · github.com/damnji/diting-session-only-root",
                 onClick = { openUrl(ctx, PROJECT_REPO) },
             )
             Card(
