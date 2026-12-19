@@ -1,223 +1,151 @@
-# Diting Temp Root
+# Diting Session-Only Root
 
 [简体中文](README.md) | English
 
-Memory-only temporary root, and optional KernelSU late-load, for the
-**Redmi K50 Ultra** (`diting`, model 22081212C) on HyperOS
-`OS3.0.4.0.VLFCNXM`, kernel
-`5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`.
+Session-only (memory-only) root for the **Redmi K50 Ultra** (`diting` / 22081212C).
+Elevates the local shell to root and nothing is persisted — a reboot wipes everything.
+No partition is written.
 
-The chain uses **CVE-2026-99491** (wacom HID sibling `touch_input` UAF,
-reachable from the `shell` SELinux domain through `/dev/uhid`) together with
-**CVE-2026-98499** (ToolSerial out-of-bounds read) for the KASLR leak. It was
-ported from the public 5.15 reference to this exact 5.10.246 build.
+- Exploit chain: **CVE-2026-99491** (wacom HID `touch_input` UAF) + **CVE-2026-98499**
+  (ToolSerial OOB read, KASLR leak)
+- Ships as an **Android app** (Miuix / HyperOS-style UI) and a **command-line tool**
+- Optional late-loaded **KernelSU** LKM (memory only), `su` stays available until reboot
+- Pick the root manager used after elevation inside the app: KernelSU / KernelSU-Next / SukiSU Nova
 
-> **This is exploit code.** A failed heap reclaim can panic and reboot the
-> phone. It supports one kernel build only — the offsets below will not work
-> on another firmware. Nothing is written to boot, system, vendor, recovery or
-> AVB; the root disappears on reboot. Do not run it on a device you cannot
-> afford to lose, and do not run it while SELinux is `Permissive`.
+> **Warning: this is exploit code.** A failed heap reclaim panics the kernel and
+> reboots the phone; on a locked bootloader there is no recovery via flashing. It
+> only supports the single kernel listed below — offsets for any other firmware
+> will not work. Do not run it with SELinux `Permissive`, and reboot after a failure.
 
-**中文摘要**：仅支持 Redmi K50 Ultra（diting / 22081212C）上述内核版本。内存
-临时 root，重启失效。首次冷启动直接运行可能 panic，建议开机后等 5–10 分钟；
-SELinux 必须为 Enforcing，失败后先重启，不要在 Permissive 下重试。
+## Device requirements
 
-## Status
-
-| Item | Value |
+| Item | Requirement |
 |---|---|
-| CVE | CVE-2026-99491 (+ CVE-2026-98499 for the leak) |
-| Class | LPE — UAF write, fixed 8-byte store |
-| Target | `diting` / 22081212C, Android 15 userspace, HyperOS OS3.0.4.0.VLFCNXM |
-| Kernel | `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`, built 2026-07-14 |
-| Patch state | vulnerable; the fix first landed in 5.10.275 |
-| SELinux | Enforcing, before and after the run |
-| Persistence | none; KernelSU LKM is memory-only |
-| Verified | 2026-12-12 on a retail device with a locked bootloader |
-| Result | euid 0 + caps in a live process, `setenforce` granted, KernelSU `su` works |
+| Device | Redmi K50 Ultra (`diting` / 22081212C) |
+| System | HyperOS `OS3.0.4.0.VLFCNXM` (Android 15 userspace) |
+| Kernel | `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348` (built 2026-07-14) |
+| Vulnerability | Missing (upstream fix first shipped in 5.10.275) |
+| SELinux | Enforcing (before and after) |
+| Persistence | None; the KernelSU LKM lives only in RAM |
 
-## What it does
+## Download & usage
 
-`exp` (non-KSU):
+Grab `DitingTempRoot-v1.0.0.apk` from the
+[Releases](https://github.com/damnji/diting-session-only-root/releases/latest) page
+(package `io.github.damnji.dsor`, app name **谛听提权**, minSdk 26 / targetSdk 36).
 
-1. Leaks the KASLR slide from a forged wacom ToolSerial usage array.
-2. Finds the post-exec `cred` and its LSM blob through tracefs.
-3. Frees a sibling `input_dev`, reclaims it with an skb spray, and turns the
-   pad's switch report into a controlled 8-byte kernel write.
-4. Patches the current process's credential and capabilities, and the
-   `avc_node` flags that block `setenforce`.
-5. Starts an in-process command server that keeps euid 0 and the capability
-   set, so commands can be run without losing caps across `exec`.
+1. Start Shizuku as **ADB shell (uid 2000)** — do **not** start it as root
+   (commands in [app/README_EN.md](app/README_EN.md))
+2. Open **谛听提权**, tap **Shizuku 授权** and allow the prompt
+3. Pick the root manager you want after elevation in **root 管理器选择**
+   (KernelSU / KernelSU-Next / SukiSU Nova, installed ones only)
+4. Wait **5–10 minutes** after boot, then tap **一键提权**
+5. On success `su` stays available until reboot; output shows in the **运行日志** card
 
-`exp-ksu` runs the same chain and then:
+**Reboot after a failure** and do not retry in the same boot; the app never retries
+on its own. Keep it alive while it runs (the screen is kept on automatically).
 
-6. Patches the official KernelSU v3.3.1 `android12-5.10` LKM against the
-   226-symbol table for this build, loads it with `finit_module`, installs
-   `ksud`, and grants root. SELinux returns to `Enforcing`.
+HyperOS install refusals, signature mismatches and similar issues are covered in
+[app/README_EN.md](app/README_EN.md).
 
-The rootserver and the KernelSU module both live only in RAM.
+## Building from source
 
-## Requirements
+### Android app
 
-- Redmi K50 Ultra / `diting` / 22081212C with the exact kernel release above.
-  The app and `run.sh` both refuse any other `ro.product.device`.
-- SELinux `Enforcing`.
-- A shell context with uid 2000 / `u:r:shell:s0`: either `adb shell`, or
-  Shizuku started over ADB (the app uses this).
-- `/sys/kernel/tracing` writable for `events/kmem/rss_stat/trigger` and
-  `tracing_on`; `per_cpu/cpu0/trace_pipe_raw` readable; `/dev/uhid` present.
-- A settled boot. The runner requires `sys.boot_completed=1` and uptime ≥ 60 s,
-  but 5–10 minutes after boot is the reliable window.
-- To build: Android NDK r29 for the tool; Android SDK platform 37.2 +
-  build-tools 36.0.0 + JDK 21 + Gradle 9.9.3 for the app (Kotlin, Compose,
-  Miuix UI).
-
-## Quick start — Android app
-
-The app is a Kotlin + Jetpack Compose front end built with Gradle, styled with
-[Miuix](https://github.com/miuix-kotlin-multiplatform/miuix). Package
-`io.github.damnji.dsor`, app label **谛听提权**.
-
-**Download:** signed APK is attached to the [Releases](../../releases) page.
+Needs JDK 21, Android SDK `platforms;android-37.2` + `build-tools;36.0.0`, and
+Gradle 9.9.3 (no wrapper is committed). The exploit binaries and KSU resources must
+exist in `app/src/main/assets/` — run `scripts/fetch-assets.sh` when missing.
 
 ```sh
-git clone https://github.com/damnji/diting-session-only-root.git
-cd diting-session-only-root
-
 export ANDROID_HOME=$HOME/Android/Sdk
-gradle :app:assembleDebug          # debug build
+gradle :app:assembleDebug
 adb -s "$SERIAL" install -r -t app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Start Shizuku **as the ADB shell** (not as root), grant the app the Shizuku
-permission, open **谛听提权**, tap **Shizuku 授权**, choose the root manager you
-want to use after rooting (**KernelSU / KernelSU-Next / SukiSU Nova**) in
-**root 管理器选择**, wait for a settled boot, then tap **一键提权**.
-Details and the HyperOS install workaround are in [`app/README_EN.md`](app/README_EN.md).
+For a release build run `gradle :app:assembleRelease`; signing reads
+`keystore.properties` at the repo root (not committed) and builds unsigned when absent.
 
-## Quick start — CLI
+### Command-line tool
 
 ```sh
 export ANDROID_NDK=$HOME/Android/Sdk/ndk/29.0.14206865
-sh scripts/fetch-assets.sh      # builds exp/exp-ksu, fetches official KSU v3.3.1
+sh scripts/fetch-assets.sh      # builds exp / exp-ksu, fetches official KSU v3.3.1
 
 export DITING_SERIAL=<serial>
-sh tool/run.sh check            # preconditions only
-sh tool/run.sh root             # full chain; then id + getenforce
+sh tool/run.sh check            # preflight only
+sh tool/run.sh root             # full chain (no KSU)
 sh tool/run.sh ksu              # full chain + KernelSU late-load
 sh tool/run.sh rootcmd /system/bin/id
 sh tool/run.sh quitroot
 ```
 
-`run.sh` refuses a non-diting device and a non-Enforcing target. It also
-refuses a boot that has not settled. Do not run the chain twice on the same
-boot after a failure; reboot first.
+`run.sh` refuses anything that is not a diting device, a non-Enforcing target, or a
+boot that is not yet settled.
 
 ## How it works
 
-### 1. KASLR leak (CVE-2026-98499)
+1. **KASLR leak (CVE-2026-98499)**: a uhid descriptor carries a fake ToolSerial
+   usage array; `wacom_wac_pen_serial_enforce()` reads out-of-bounds and leaks
+   kernel pointers through evdev `EV_MSC/MSC_SERIAL` to the shell.
+2. **Locate cred**: shell-writable tracefs `kmem/rss_stat/trigger` digs the
+   post-exec `cred` and its LSM blob out of the per-CPU ring buffer.
+3. **Write primitive (CVE-2026-99491)**: free wacom's cached sibling `input_dev`,
+   reclaim it with an skb spray as a fake `input_dev`, then a touchpad report makes
+   `input_event()` write controlled 8-byte values.
+4. **Elevate**: zero `fsuid/fsgid`, set capability bits, and patch the AVC node
+   flags that block `setenforce`.
+5. **KernelSU (optional)**: patch the official KernelSU v3.3.1 `android12-5.10` LKM
+   with this kernel's 226-symbol table, `finit_module` it and run `ksud`, then
+   restore SELinux `Enforcing`. The app also extracts the matching LKM and `ksud`
+   from the selected root manager's own APK.
 
-A uhid device's descriptor carries a forged ToolSerial usage array.
-`wacom_wac_pen_serial_enforce()` reads 32 bits at `uhid + 0x58 + 4*index` and
-delivers them as `EV_MSC/MSC_SERIAL` on a shell-readable evdev node. Indices
-2288/2289 return `uhid_device_add_worker.cfi_jt`
-(`0xffffffc00983eaf8` link-time), giving the slide.
+Both the rootserver and the KernelSU module live only in memory and vanish on
+reboot. Full derivations (offset tables, 5.15→5.10.246 port mapping, KSU symbol
+table) are in [`port/REPORT.md`](port/REPORT.md) and [`ksu/REPORT.md`](ksu/REPORT.md).
 
-### 2. Credential discovery
-
-The shell is in `readtracefs` and can write the `kmem/rss_stat/trigger`, which
-enables `kmem_cache_alloc`/`kmalloc` events. A child is forked with an exec
-handshake; its post-exec committed `cred` (`bytes_req 0xa8`, `prepare_creds`
-call-site low21 `0x18585c`) and the following LSM blob (`0xbc868`) appear as
-pairs in the per-CPU raw ring.
-
-### 3. Write primitive
-
-`wacom_wac_shared` caches the sibling `input_dev` in `shared->touch_input`;
-removing the sibling frees it without clearing the pointer. A pad report still
-calls `input_event()` on the freed object. An skb spray reclaims the
-kmalloc-2048 slot with a fake `input_dev` whose `vals` pointer is arbitrary;
-`input_handle_event()` then stores a fixed 8-byte `input_value` there.
-
-### 4. Credentials, capabilities, setenforce
-
-A SYN word clears `fsuid/fsgid`; a switch word sets the capability fields.
-The chain then patches the `avd.flags` byte of the AVC node that denies
-`security:setenforce` for the shell domain, so SELinux can return to
-`Enforcing` after the module load.
-
-### 5. KernelSU
-
-`ko_patch.c` rewrites the LKM's undefined symbols to absolute addresses
-(`link_addr + slide`), fixes the vermagic, and appends `init_cred` for the
-`track_throne` rewrite. `ksu_boot.c` loads it with `finit_module`, runs
-`ksud`, and installs the manager. The LKM is not kept anywhere.
-
-### diting-specific offsets
-
-| Item | Value |
-|---|---|
-| `input_dev` num/max/vals | 1504 / 1508 / 1512 |
-| `sizeof(struct input_dev)` | 1584 (kmalloc-2048) |
-| `sizeof(struct cred)` | 0xa8 |
-| `prepare_creds` cred alloc site (low21) | 0x18585c |
-| LSM blob alloc site (low21) | 0xbc868 |
-| `avc_alloc_node` site (low21) | 0xc44e0 |
-| `selinux_state` | `0xffffffc00aa53b90` |
-| `uhid_device_add_worker.cfi_jt` | `0xffffffc00983eaf8` |
-
-The full derivation, including the 5.15→5.10.246 mapping and the KSU symbol
-table, is in [`port/REPORT.md`](port/REPORT.md) and
-[`ksu/REPORT.md`](ksu/REPORT.md) (both in Chinese).
-
-## Verified result (2026-12-12)
+## Verified results (2026-12-12)
 
 | Step | Result |
 |---|---|
-| `Check` at uptime 80 s | diting, uid 2000, `u:r:shell:s0`, Enforcing, tracefs + uhid writable |
-| First `Root + KernelSU` at ~90 s uptime | **panic/reboot** during the credential stage — the reclaim-miss risk is real |
-| Retry at uptime 633 s, no other root apps | **SUCCESS** |
-| Proof | `su -c id` → `uid=0(root) ... u:r:ksu:s0`; `getenforce` → `Enforcing`; `kernelsu` Live in `/proc/modules` |
-| Root command | `/system/bin/id` through the live rootserver, `rc=0` |
+| Uptime-80s check | diting, uid 2000, `u:r:shell:s0`, Enforcing, tracefs + uhid writable |
+| First run at ~90s uptime | **panic / reboot** (the reclaim risk is real) |
+| Retry at 633s uptime | **success**: `su -c id` → `uid=0(root) … u:r:ksu:s0`, `getenforce` → `Enforcing`, `kernelsu` Live |
+| Root command | `/system/bin/id` through the rootserver, `rc=0` |
 
 Screenshot: [`docs/screenshot-success.png`](docs/screenshot-success.png).
+
+## Risks & limitations
+
+- **Panic risk**: a failed reclaim panics the kernel; no retry, no automatic recovery.
+- **Exact version only**: offsets, call sites and symbol tables are bound to
+  `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`; updates containing the
+  5.10.275 fix close the hole.
+- **Unsuitable right after boot**: wait 5–10 minutes after boot (the first test at
+  ~90s uptime rebooted the device).
+- **No Permissive**: the `setenforce` check becomes ineffective and a second run
+  may deadlock the kernel.
+- **Not persistent**: the KernelSU manager stays installed, but the module is gone
+  after reboot — elevate again in that boot.
+- **At your own risk**: root may void warranties or violate local law or service terms.
 
 ## Repository layout
 
 ```
-app/                      Android front end (Kotlin + Compose + Miuix, Gradle)
-docs/                     screenshot
-ksu/                      diting 5.10.246 KernelSU symbol table + report
-port/                     offset profile + static port report
-scripts/fetch-assets.sh   build exp/exp-ksu, fetch official KSU v3.3.1 bits
-tool/                     CLI exploit, patch.py, runner
-upstream/CVE-2026-99491/  pristine 5.15 reference used by patch.py (GPL-2.0)
+app/                      Android app (Kotlin + Compose + Miuix, Gradle)
+docs/                     Screenshots
+ksu/                      KernelSU symbol table and report for diting 5.10.246
+port/                     Offset config and static port report
+scripts/fetch-assets.sh   Builds exp/exp-ksu, fetches official KSU v3.3.1 assets
+tool/                     Command-line exploit tool, patch.py, run.sh
+upstream/CVE-2026-99491/  Original 5.15 reference used by patch.py (GPL-2.0)
 ```
-
-## Risks and limits
-
-- **Panic risk.** A reclaim miss panics the kernel. There is no retry and no
-  recovery from a hard brick on a locked bootloader.
-- **Exact build only.** The offsets, call sites and KSU symbol table are tied
-  to `5.10.246-android12-9-00021-gc9ff65e4f0d7-ab15866348`. A firmware update
-  that includes the 5.10.275 fix closes the vulnerability.
-- **Fresh boot is unreliable.** Wait 5–10 minutes after boot; the first
-  attempt in the test happened too early and rebooted the phone.
-- **Never use Permissive.** The `setenforce` AVC check becomes a no-op, and a
-  second run can deadlock the kernel. A leftover permissive state requires a
-  physical reboot.
-- **No persistence.** The KSU manager remains installed, but the module is
-  gone after reboot; `su` only works after a new successful run.
-- **Your responsibility.** Rooting may void warranties and violate local law
-  or service terms. Use it on your own device, with intent to modify it.
 
 ## Credits
 
-- CVE-2026-99491 5.15 reference: [woshigenm/CVE-2026-99491](https://github.com/woshigenm/CVE-2026-99491) (GPL-2.0-only)
-- 6.18 port and retained reference tree: [Yunnijian/CVE-2026-99491](https://github.com/Yunnijian/CVE-2026-99491) (GPL-2.0-only)
-- `ko_patch.c`: Copyright (c) 2026 woshigenm, MIT; see [`upstream/CVE-2026-99491/THIRD_PARTY_NOTICES.md`](upstream/CVE-2026-99491/THIRD_PARTY_NOTICES.md)
-- [KernelSU](https://github.com/tiann/KernelSU) (GPL-3.0) and [Shizuku](https://github.com/RikkaApps/Shizuku) (Apache-2.0) are fetched at build time, not vendored
-- Linux kernel symbols and the wacom/uhid code paths: GPL-2.0
+- Original project: [KrisTHL181/diting-temp-root](https://github.com/KrisTHL181/diting-temp-root)
+- CVE-2026-99491 5.15 reference: [woshigenm/CVE-2026-99491](https://github.com/woshigenm/CVE-2026-99491) (GPL-2.0-only); 6.18 port: [Yunnijian/CVE-2026-99491](https://github.com/Yunnijian/CVE-2026-99491)
+- `ko_patch.c`: Copyright (c) 2026 woshigenm (MIT), see [`upstream/CVE-2026-99491/THIRD_PARTY_NOTICES.md`](upstream/CVE-2026-99491/THIRD_PARTY_NOTICES.md)
+- [KernelSU](https://github.com/tiann/KernelSU) (GPL-3.0), [Shizuku](https://github.com/RikkaApps/Shizuku) (Apache-2.0), [Miuix](https://github.com/miuix-kotlin-multiplatform/miuix) (Apache-2.0)
 
 ## License
 
