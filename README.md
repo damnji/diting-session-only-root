@@ -7,8 +7,8 @@
 
 - 利用链：**CVE-2026-99491**（wacom HID `touch_input` UAF）+ **CVE-2026-98499**（ToolSerial 越界读，KASLR 泄露）
 - 提供 **Android 应用**（Miuix / HyperOS 风格 UI）与**命令行工具**两种用法
-- 可选晚加载 **KernelSU** 内核模块（仅内存），提权后 `su` 可用到下次重启
-- 应用内可选 root 管理器：KernelSU / KernelSU-Next / SukiSU Nova
+- 固定晚加载 **KernelSU** 内核模块（仅内存），提权后 `su` 可用到下次重启
+- 应用内新增 **环境检测**：一键输出完整的设备预检报告（中文）
 
 > **警告：这是漏洞利用代码。** 堆回收失败会让内核 panic 并重启手机；锁定
 > bootloader 时无法通过刷机恢复。仅支持下方表格中的单一内核版本，其他固件上
@@ -28,16 +28,20 @@
 ## 下载与使用
 
 从 [Releases](https://github.com/damnji/diting-session-only-root/releases/latest)
-下载 `DitingTempRoot-v1.0.0.apk` 安装（包名 `io.github.damnji.dsor`，应用名
+下载 `DitingTempRoot-v1.1.0.apk` 安装（包名 `io.github.damnji.dsor`，应用名
 **谛听提权**，minSdk 26 / targetSdk 36）。
 
 1. 以 **ADB shell（uid 2000）** 启动 Shizuku，**不要用 root 启动**
    （命令见 [app/README.md](app/README.md)）
 2. 打开 **谛听提权**，点 **Shizuku 授权** 并在弹窗中允许
-3. 在 **root 管理器选择** 中选好提权后要使用的管理器
-   （KernelSU / KernelSU-Next / SukiSU Nova，只列出已安装的）
+3. （可选）点 **环境检测** 确认设备状态：Shizuku、uid、SELinux、设备代号、
+   开机时长、tracefs、`/dev/uhid` 等
 4. 开机后等 **5–10 分钟**，点 **一键提权**
 5. 成功后 `su` 保持可用直到重启；过程输出显示在 **运行日志** 卡片
+
+应用固定使用 **KernelSU**（`me.weishu.kernelsu`）作为 root 管理器：优先从已安装的
+KernelSU APK 中提取对应的内核模块与 `ksud`，提取失败时回退到内置的 KernelSU
+v3.3.1 资源。
 
 **失败后请先重启**，不要在同一启动周期内重试；应用不会自动重试。运行期间请
 保持应用存活（会自动保持屏幕常亮）。
@@ -88,9 +92,9 @@ sh tool/run.sh quitroot
    喷洒回收为伪 `input_dev`，触摸板报告触发 `input_event()` 写入受控 8 字节。
 4. **提权**：清除当前进程的 `fsuid/fsgid`，设置 capability 字段，并修补阻止
    `setenforce` 的 AVC 节点标志。
-5. **KernelSU（可选）**：用本内核的 226 符号表修补官方 KernelSU v3.3.1
+5. **KernelSU**：用本内核的 226 符号表修补官方 KernelSU v3.3.1
    `android12-5.10` LKM，`finit_module` 加载并运行 `ksud`，之后 SELinux 恢复
-   `Enforcing`。应用还会从所选 root 管理器自身的 APK 中提取对应 LKM 与 `ksud`。
+   `Enforcing`。应用会从已安装的 KernelSU APK 中提取对应 LKM 与 `ksud`。
 
 rootserver 与 KernelSU 模块都只存在于内存中，重启即消失。完整推导（偏移表、
 5.15→5.10.246 移植映射、KSU 符号表）见 [`port/REPORT.md`](port/REPORT.md) 与
@@ -127,6 +131,11 @@ scripts/fetch-assets.sh   构建 exp/exp-ksu、获取官方 KSU v3.3.1 资源
 tool/                     命令行利用工具、patch.py、run.sh
 upstream/CVE-2026-99491/  patch.py 使用的原始 5.15 参考（GPL-2.0）
 ```
+
+## 更新日志
+
+- **v1.1.0**：移除 root 管理器选择，固定使用 KernelSU；新增汉化版「环境检测」按钮（复用 diting temp root 的 check 流程）
+- **v1.0.0**：Miuix UI 重写、root 管理器选择、签名 release
 
 ## 致谢
 

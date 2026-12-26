@@ -9,8 +9,8 @@ No partition is written.
 - Exploit chain: **CVE-2026-99491** (wacom HID `touch_input` UAF) + **CVE-2026-98499**
   (ToolSerial OOB read, KASLR leak)
 - Ships as an **Android app** (Miuix / HyperOS-style UI) and a **command-line tool**
-- Optional late-loaded **KernelSU** LKM (memory only), `su` stays available until reboot
-- Pick the root manager used after elevation inside the app: KernelSU / KernelSU-Next / SukiSU Nova
+- Late-loads the **KernelSU** LKM (memory only), `su` stays available until reboot
+- New in the app: **Environment Check** — one tap prints the full device preflight report (Chinese)
 
 > **Warning: this is exploit code.** A failed heap reclaim panics the kernel and
 > reboots the phone; on a locked bootloader there is no recovery via flashing. It
@@ -30,17 +30,21 @@ No partition is written.
 
 ## Download & usage
 
-Grab `DitingTempRoot-v1.0.0.apk` from the
+Grab `DitingTempRoot-v1.1.0.apk` from the
 [Releases](https://github.com/damnji/diting-session-only-root/releases/latest) page
 (package `io.github.damnji.dsor`, app name **谛听提权**, minSdk 26 / targetSdk 36).
 
 1. Start Shizuku as **ADB shell (uid 2000)** — do **not** start it as root
    (commands in [app/README_EN.md](app/README_EN.md))
 2. Open **谛听提权**, tap **Shizuku 授权** and allow the prompt
-3. Pick the root manager you want after elevation in **root 管理器选择**
-   (KernelSU / KernelSU-Next / SukiSU Nova, installed ones only)
+3. (Optional) Tap **环境检测** to confirm the device state: Shizuku, uid, SELinux,
+   device codename, uptime, tracefs, `/dev/uhid`, etc.
 4. Wait **5–10 minutes** after boot, then tap **一键提权**
 5. On success `su` stays available until reboot; output shows in the **运行日志** card
+
+The app always uses **KernelSU** (`me.weishu.kernelsu`) as the root manager: it
+prefers extracting the matching LKM and `ksud` from the installed KernelSU APK and
+falls back to the bundled KernelSU v3.3.1 assets if extraction fails.
 
 **Reboot after a failure** and do not retry in the same boot; the app never retries
 on its own. Keep it alive while it runs (the screen is kept on automatically).
@@ -94,10 +98,10 @@ boot that is not yet settled.
    `input_event()` write controlled 8-byte values.
 4. **Elevate**: zero `fsuid/fsgid`, set capability bits, and patch the AVC node
    flags that block `setenforce`.
-5. **KernelSU (optional)**: patch the official KernelSU v3.3.1 `android12-5.10` LKM
-   with this kernel's 226-symbol table, `finit_module` it and run `ksud`, then
-   restore SELinux `Enforcing`. The app also extracts the matching LKM and `ksud`
-   from the selected root manager's own APK.
+5. **KernelSU**: patch the official KernelSU v3.3.1 `android12-5.10` LKM with this
+   kernel's 226-symbol table, `finit_module` it and run `ksud`, then restore SELinux
+   `Enforcing`. The app extracts the matching LKM and `ksud` from the installed
+   KernelSU APK.
 
 Both the rootserver and the KernelSU module live only in memory and vanish on
 reboot. Full derivations (offset tables, 5.15→5.10.246 port mapping, KSU symbol
@@ -139,6 +143,11 @@ scripts/fetch-assets.sh   Builds exp/exp-ksu, fetches official KSU v3.3.1 assets
 tool/                     Command-line exploit tool, patch.py, run.sh
 upstream/CVE-2026-99491/  Original 5.15 reference used by patch.py (GPL-2.0)
 ```
+
+## Changelog
+
+- **v1.1.0**: removed root manager selection, fixed to KernelSU; added localized **Environment Check** button (reuses the diting temp root check flow)
+- **v1.0.0**: Miuix UI rewrite, root manager selection, signed release
 
 ## Credits
 
