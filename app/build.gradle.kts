@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.damnji.dsor"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "v1.0.0"
+        versionCode = 2
+        versionName = "v1.1.0"
     }
 
     signingConfigs {
