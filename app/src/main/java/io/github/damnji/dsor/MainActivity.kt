@@ -84,7 +84,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Power
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
@@ -137,29 +136,13 @@ private const val PREFLIGHT_SCRIPT =
 private const val ORIGINAL_REPO = "https://github.com/KrisTHL181/diting-temp-root"
 private const val PROJECT_REPO = "https://github.com/damnji/diting-session-only-root"
 
+// Root manager is fixed to upstream KernelSU.
+private const val KSU_PACKAGE = "me.weishu.kernelsu"
+private const val KSU_LABEL = "KernelSU"
+
 data class RootManager(val pkg: String, val label: String)
 
-private val MANAGER_CANDIDATES = listOf(
-    "me.weishu.kernelsu",
-    "com.rifsxd.ksunext",
-    "com.sukisu.ultra",
-    "com.sukisu.nova",
-    "com.resukisu.resukisu",
-    "com.kowx712.supermanager",
-    "com.derq31.kernelsu",
-    "com.king.kernelsu",
-)
-
-private val MANAGER_FALLBACK_LABELS = mapOf(
-    "me.weishu.kernelsu" to "KernelSU",
-    "com.rifsxd.ksunext" to "KernelSU-Next",
-    "com.sukisu.ultra" to "SukiSU Ultra",
-    "com.sukisu.nova" to "SukiSU Nova",
-    "com.resukisu.resukisu" to "ReSukiSU",
-    "com.kowx712.supermanager" to "SuperManager",
-    "com.derq31.kernelsu" to "KernelSU",
-    "com.king.kernelsu" to "KernelSU",
-)
+private val FIXED_MANAGER = RootManager(KSU_PACKAGE, KSU_LABEL)
 
 data class ShizukuInfo(
     val binderAlive: Boolean = false,
@@ -173,6 +156,7 @@ data class ShizukuInfo(
 data class Preflight(
     val ok: Boolean = false,
     val reason: String = "",
+    val reasonZh: String = "",
     val raw: String = "",
     val bootId: String = "",
     val id: String = "",
@@ -205,10 +189,6 @@ class RootViewModel(application: Application) : AndroidViewModel(application) {
     var log by mutableStateOf(listOf<String>())
         private set
     var status by mutableStateOf(ShizukuInfo())
-        private set
-    var managers by mutableStateOf(listOf<RootManager>())
-        private set
-    var selectedManagerIndex by mutableStateOf(0)
         private set
     var rooted by mutableStateOf(false)
         private set
@@ -293,7 +273,6 @@ class RootViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------- status
 
     fun refreshStatus() {
-        refreshManagers()
         if (!ShizukuShell.binderAlive()) {
             status = ShizukuInfo(binderAlive = false)
             return
@@ -344,42 +323,64 @@ class RootViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------------------------------------------------- actions
 
-    fun refreshManagers() {
-        val pm = getApplication<Application>().packageManager
-        val found = ArrayList<RootManager>()
-        for (pkg in MANAGER_CANDIDATES) {
-            val label = try {
-                val info = pm.getApplicationInfo(pkg, 0)
-                info.loadLabel(pm).toString().ifBlank { MANAGER_FALLBACK_LABELS[pkg] ?: pkg }
-            } catch (_: Throwable) {
-                continue
-            }
-            found.add(RootManager(pkg, label))
-        }
-        val prev = managers.getOrNull(selectedManagerIndex)?.pkg
-        if (found != managers) managers = found
-        val idx = if (prev == null) 0 else found.indexOfFirst { it.pkg == prev }.let { if (it < 0) 0 else it }
-        if (idx != selectedManagerIndex) selectedManagerIndex = idx
-    }
-
-    fun selectManager(index: Int) {
-        if (index in managers.indices) selectedManagerIndex = index
-    }
-
     fun startRoot() {
-        val mgr = managers.getOrNull(selectedManagerIndex)
-        if (mgr == null) {
-            toast("未检测到已安装的 root 管理器")
+        runInBackground("root-${FIXED_MANAGER.pkg}") { doRoot(FIXED_MANAGER) }
+    }
+
+    // ------------------------------------------------------------ environment check
+
+    fun check() {
+        runInBackground("check") { doCheck() }
+    }
+
+    // Mirrors diting-temp-root's doCheck(): preflight(false) plus the raw device report.
+    // The preflight problems are not treated as fatal here (checkKsu = false), matching upstream.
+    private fun doCheck() {
+        append("========== 环境检测 ==========")
+        if (!ShizukuShell.binderAlive()) {
+            append("[X] Shizuku 未运行。请先通过 ADB 启动 Shizuku，然后重新打开本应用。")
             return
         }
-        runInBackground("root-${mgr.pkg}") { doRoot(mgr) }
+        val perm: Int
+        try {
+            perm = Shizuku.checkSelfPermission()
+        } catch (t: Throwable) {
+            append("[X] Shizuku 客户端未附加：$t")
+            append("    请先通过 ADB 启动 Shizuku，然后关闭并重新打开本应用。")
+            return
+        }
+        if (perm != PackageManager.PERMISSION_GRANTED) {
+            append("[!] 尚未授予 Shizuku 权限。")
+            append("    请点击「Shizuku授权」并在弹窗中允许。")
+            return
+        }
+        try {
+            append("[*] Shizuku 进程 uid=${Shizuku.getUid()} · API=${Shizuku.getVersion()} · SELinux=${Shizuku.getSELinuxContext()}")
+        } catch (t: Throwable) {
+            append("[X] Shizuku 查询失败：$t")
+            return
+        }
+        val pf = preflight()
+        append("[*] 设备原始检测输出：")
+        for (line in pf.raw.split("\n")) {
+            if (line.trim().isNotEmpty()) append("  $line")
+        }
+        if (pf.ok) {
+            append("[+] 环境预检通过：设备 diting · SELinux Enforcing · shell 域 · uid 2000 · 开机 ${pf.uptime} 秒 · tracefs/uhid 可用。")
+        } else {
+            append("[-] 环境预检未通过：${pf.reasonZh.ifEmpty { pf.reason }}")
+            append("[!] 请先重启到干净、稳定的开机状态，再尝试提权。")
+        }
     }
 
     // ------------------------------------------------------------ preflight
 
     private fun preflight(): Preflight {
         if (!ShizukuShell.binderAlive()) {
-            return Preflight(reason = "Shizuku server is not running.")
+            return Preflight(
+                reason = "Shizuku server is not running.",
+                reasonZh = "Shizuku 未运行，请先通过 ADB 启动 Shizuku。",
+            )
         }
 
         val perm: Int
@@ -388,31 +389,45 @@ class RootViewModel(application: Application) : AndroidViewModel(application) {
         } catch (t: Throwable) {
             return Preflight(
                 reason = "Shizuku client is not attached ($t). Start Shizuku over ADB, then close and reopen this app.",
+                reasonZh = "Shizuku 客户端未附加（$t），请先通过 ADB 启动 Shizuku，然后关闭并重新打开本应用。",
             )
         }
         if (perm != PackageManager.PERMISSION_GRANTED) {
-            return Preflight(reason = "Shizuku permission is not granted.")
+            return Preflight(
+                reason = "Shizuku permission is not granted.",
+                reasonZh = "尚未授予 Shizuku 权限。",
+            )
         }
 
         val serverUid: Int
         try {
             serverUid = Shizuku.getUid()
         } catch (t: Throwable) {
-            return Preflight(reason = "Cannot query the Shizuku server: $t")
+            return Preflight(
+                reason = "Cannot query the Shizuku server: $t",
+                reasonZh = "无法查询 Shizuku 服务：$t",
+            )
         }
         if (serverUid != 2000) {
             return Preflight(
                 reason = "Shizuku server runs as uid $serverUid, expected 2000 (ADB shell). Restart Shizuku over ADB, not with root.",
+                reasonZh = "Shizuku 服务以 uid $serverUid 运行，应为 2000（ADB shell）。请通过 ADB 重启 Shizuku，不要用 root 启动。",
             )
         }
 
         val r = ShizukuShell.sh(PREFLIGHT_SCRIPT, 25000L, null)
         val raw = r.stdout ?: ""
         if (r.channelDead) {
-            return Preflight(reason = "Shell channel died during preflight: ${r.error}")
+            return Preflight(
+                reason = "Shell channel died during preflight: ${r.error}",
+                reasonZh = "预检过程中 shell 通道断开：${r.error}",
+            )
         }
         if (r.timedOut) {
-            return Preflight(reason = "Preflight command timed out.")
+            return Preflight(
+                reason = "Preflight command timed out.",
+                reasonZh = "预检命令超时。",
+            )
         }
 
         val id = firstLine(section(raw, "id"))
@@ -461,39 +476,50 @@ class RootViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val problems = ArrayList<String>()
+        val problemsZh = ArrayList<String>()
         if (!id.contains("uid=2000(shell)")) {
             problems.add("shell is not uid 2000 ($id)")
+            problemsZh.add("当前 shell 不是 uid 2000（实际：$id）")
         }
         if (!idZ.contains("u:r:shell:s0")) {
             problems.add("SELinux domain is not u:r:shell:s0 ($idZ)")
+            problemsZh.add("SELinux 域不是 u:r:shell:s0（实际：$idZ）")
         }
         if (enforce != "Enforcing") {
             problems.add("SELinux is '$enforce', not Enforcing")
+            problemsZh.add("SELinux 状态为「$enforce」，不是 Enforcing")
         }
         if (device != "diting") {
             problems.add("ro.product.device='$device', not diting")
+            problemsZh.add("设备代号为「$device」，不是 diting")
         }
         if (uptime < 60) {
             problems.add("uptime is ${uptime}s, need >= 60s after boot")
+            problemsZh.add("开机仅 ${uptime} 秒，需 ≥ 60 秒")
         }
         if (bootId.isEmpty()) {
             problems.add("cannot read boot_id")
+            problemsZh.add("无法读取 boot_id")
         }
         val traceOk = triggerW && tracingW && pipeR
         if (!traceOk) {
             problems.add("tracefs rss_stat trigger / tracing_on / trace_pipe_raw not usable")
+            problemsZh.add("tracefs 的 rss_stat trigger / tracing_on / trace_pipe_raw 不可用")
         }
         if (!uhid) {
             problems.add("/dev/uhid missing")
+            problemsZh.add("缺少 /dev/uhid")
         }
         if (ksuLoaded) {
             problems.add("KernelSU is already loaded (/proc/modules); reboot first")
+            problemsZh.add("KernelSU 已加载（/proc/modules），请先重启")
         }
 
         val ok = problems.isEmpty()
         return Preflight(
             ok = ok,
             reason = if (ok) "" else problems.joinToString("; "),
+            reasonZh = if (ok) "" else problemsZh.joinToString("；"),
             raw = raw,
             bootId = bootId,
             id = id,
@@ -557,18 +583,11 @@ class RootViewModel(application: Application) : AndroidViewModel(application) {
             val ex = ShizukuShell.sh(extractManagerScript(mgr.pkg), 120000L, sink)
             val extracted = !ex.channelDead && !ex.timedOut && ex.code == 0
             if (!extracted) {
-                if (mgr.pkg == "me.weishu.kernelsu") {
-                    append("[!] extraction failed (rc=${ex.code} ${ex.error}); falling back to bundled KernelSU 3.3.1 assets.")
-                    ShizukuShell.pushAsset(assets, "ksu-a12.ko", KO_DEV, MODE_644, sink)
-                    ShizukuShell.pushAsset(assets, "libksud.so", LIBKSUD_DEV, MODE_644, sink)
-                } else {
-                    append("[X] could not extract module/ksud from ${mgr.label}: rc=${ex.code} ${ex.error}")
-                    append("[!] Aborting without touching the kernel.")
-                    writeMarker("DONE extract-failed ${now()}")
-                    return
-                }
+                append("[!] 提取失败（rc=${ex.code} ${ex.error}），回退到内置 KernelSU 3.3.1 资源。")
+                ShizukuShell.pushAsset(assets, "ksu-a12.ko", KO_DEV, MODE_644, sink)
+                ShizukuShell.pushAsset(assets, "libksud.so", LIBKSUD_DEV, MODE_644, sink)
             } else {
-                append("[+] extracted module + ksud from ${mgr.label}.")
+                append("[+] 已从 ${mgr.label} 提取内核模块 + ksud。")
             }
 
             val cmd = "$WORK/exp-ksu --spread 8192 600 --cpu 0 --syms $SYMS_DEV"
@@ -994,7 +1013,14 @@ private fun RootPage(vm: RootViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StatusCard(vm)
-            ManagerCard(vm)
+            ManagerCard()
+            Button(
+                onClick = { vm.check() },
+                enabled = !vm.busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("环境检测", style = MiuixTheme.textStyles.button)
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -1007,7 +1033,7 @@ private fun RootPage(vm: RootViewModel) {
                 )
                 Button(
                     onClick = { showConfirm = true },
-                    enabled = !vm.busy && vm.managers.isNotEmpty(),
+                    enabled = !vm.busy,
                     colors = ButtonDefaults.buttonColorsPrimary(),
                     modifier = Modifier.weight(1f),
                 ) {
@@ -1020,7 +1046,7 @@ private fun RootPage(vm: RootViewModel) {
 
     ConfirmDialog(
         show = showConfirm,
-        managerLabel = vm.managers.getOrNull(vm.selectedManagerIndex)?.label ?: "",
+        managerLabel = KSU_LABEL,
         onDismiss = { showConfirm = false },
         onConfirm = {
             showConfirm = false
@@ -1032,7 +1058,7 @@ private fun RootPage(vm: RootViewModel) {
 @Composable
 private fun StatusCard(vm: RootViewModel) {
     val s = vm.status
-    val managerLabel = vm.managers.getOrNull(vm.selectedManagerIndex)?.label ?: ""
+    val managerLabel = KSU_LABEL
     val headline: String
     val detail: String
     val headlineColor: Color
@@ -1044,11 +1070,7 @@ private fun StatusCard(vm: RootViewModel) {
         }
         vm.rooted -> {
             headline = "已提权"
-            detail = if (managerLabel.isEmpty()) {
-                "临时 root 已生效 · 仅本次开机有效，重启后消失。"
-            } else {
-                "临时 root 已生效（$managerLabel）· 仅本次开机有效，重启后消失。"
-            }
+            detail = "临时 root 已生效（$managerLabel）· 仅本次开机有效，重启后消失。"
             headlineColor = MiuixTheme.colorScheme.primary
         }
         !s.binderAlive -> {
@@ -1088,17 +1110,25 @@ private fun StatusCard(vm: RootViewModel) {
 }
 
 @Composable
-private fun ManagerCard(vm: RootViewModel) {
-    val labels = vm.managers.map { it.label }
+private fun ManagerCard() {
     Card(modifier = Modifier.fillMaxWidth()) {
-        OverlayDropdownPreference(
-            items = labels,
-            selectedIndex = vm.selectedManagerIndex.coerceIn(0, maxOf(0, labels.lastIndex)),
-            onSelectedIndexChange = { vm.selectManager(it) },
-            title = "root管理器选择",
-            summary = if (labels.isEmpty()) "未检测到已安装的 root 管理器（KernelSU / KernelSU-Next / SukiSU 等）" else null,
-            enabled = labels.isNotEmpty() && !vm.busy,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Root管理器",
+                style = MiuixTheme.textStyles.title4,
+            )
+            Text(
+                text = KSU_LABEL,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
     }
 }
 
